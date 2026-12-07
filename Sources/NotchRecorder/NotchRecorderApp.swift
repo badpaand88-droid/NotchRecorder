@@ -45,6 +45,7 @@ final class NotchRecorderApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         #endif
 
         keyMonitor.start()
+        recording.transcriptions.resume()
         let timer = Timer(timeInterval: 3, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.keyMonitor.start() }
         }
@@ -78,6 +79,13 @@ final class NotchRecorderApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if folder.url != nil {
             addItem("Открыть папку с записями", action: #selector(openFolder), to: menu)
         }
+        if let status = recording.transcriptions.status {
+            let item = menu.addItem(withTitle: status, action: nil, keyEquivalent: "")
+            item.isEnabled = false
+        }
+        if recording.transcriptions.latestTranscript != nil {
+            addItem("Открыть последнюю расшифровку", action: #selector(openTranscript), to: menu)
+        }
         let login = addItem("Запускать при входе в macOS", action: #selector(toggleLogin), to: menu)
         login.state = loginService.status == .enabled ? .on : .off
         if loginService.status == .requiresApproval {
@@ -107,6 +115,11 @@ final class NotchRecorderApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func openFolder() {
         guard let url = folder.url else { chooseFolder(); return }
+        NSWorkspace.shared.open(url)
+    }
+
+    @objc private func openTranscript() {
+        guard let url = recording.transcriptions.latestTranscript else { return }
         NSWorkspace.shared.open(url)
     }
 

@@ -6,6 +6,7 @@ import Observation
 final class RecordingStore: NSObject, AVAudioRecorderDelegate {
     private(set) var isRecording = false
     private(set) var isRequesting = false
+    let transcriptions = RecordingTranscriptions()
     private(set) var elapsed: TimeInterval = 0
     private(set) var levels = Array(repeating: CGFloat(0), count: 48)
     #if DEBUG
@@ -107,7 +108,11 @@ final class RecordingStore: NSObject, AVAudioRecorderDelegate {
         let url = recorder.url
         Task { @MainActor in
             if self.recorder?.url == url { stop() }
-            if !flag { reportError("Запись прервалась. Проверь свободное место на диске.") }
+            if flag {
+                transcriptions.enqueue(url)
+            } else {
+                reportError("Запись прервалась. Проверьте свободное место на диске.")
+            }
         }
     }
 

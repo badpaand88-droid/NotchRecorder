@@ -26,14 +26,16 @@ trap 'rm -rf "$stage"' EXIT
 app="$stage/$app_name.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 if [[ "$mode" == "--package" ]]; then
+    architectures=(arm64 x86_64)
     architecture_binaries=()
-    for arch in arm64 x86_64; do
+    for arch in "${architectures[@]}"; do
         arch_args=(-c release --triple "$arch-apple-macosx14.0")
         swift build "${arch_args[@]}"
         architecture_binaries+=("$(swift build "${arch_args[@]}" --show-bin-path)/$app_name")
     done
     /usr/bin/lipo -create "${architecture_binaries[@]}" -output "$app/Contents/MacOS/$app_name"
 else
+    architectures=("$(uname -m)")
     swift build "${build_args[@]}"
     binary="$(swift build "${build_args[@]}" --show-bin-path)/$app_name"
     install -m 755 "$binary" "$app/Contents/MacOS/$app_name"
@@ -41,15 +43,19 @@ fi
 install -m 644 Resources/Info.plist "$app/Contents/Info.plist"
 install -m 644 Resources/NotchRecorder.icns Resources/StatusWave.png "$app/Contents/Resources"
 
-sign_args=(--force --sign "$identity" --identifier "$bundle_id" --entitlements Resources/Entitlements.plist)
+"$root/script/prepare_whisper.sh" "$app/Contents" "${architectures[@]}"
+
+sign_args=(--force --sign "$identity")
 if [[ "$identity" != "-" ]]; then
     sign_args+=(--options runtime --timestamp)
 fi
-/usr/bin/codesign "${sign_args[@]}" "$app"
-/usr/bin/codesign --verify --strict "$app"
+/usr/bin/codesign "${sign_args[@]}" --identifier "$bundle_id.whisper" "$app/Contents/Helpers/whisper-cli"
+/usr/bin/codesign "${sign_args[@]}" --identifier "$bundle_id" --entitlements Resources/Entitlements.plist "$app"
+/usr/bin/codesign --verify --deep --strict "$app"
 
 if [[ "$mode" == "--package" ]]; then
     /usr/bin/lipo "$app/Contents/MacOS/$app_name" -verify_arch arm64 x86_64
+    /usr/bin/lipo "$app/Contents/Helpers/whisper-cli" -verify_arch arm64 x86_64
     chmod 755 "$stage"
     ln -s /Applications "$stage/Applications"
     image="$dist/$app_name.dmg"
