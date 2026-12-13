@@ -3,6 +3,9 @@ import PackageDescription
 
 let package = Package(
     name: "NotchRecorder",
-    platforms: [.macOS(.v14)],
-    targets: [.executableTarget(name: "NotchRecorder")]
+    platforms: [.macOS("14.2")],
+    targets: [
+        .executableTarget(name: "NotchRecorder"),
+        .testTarget(name: "NotchRecorderTests", dependencies: ["NotchRecorder"])
+    ]
 )

@@ -30,7 +30,7 @@ struct RecordingIslandView: View {
         .background(.black)
         .clipShape(NotchPanelShape(bottomLeadingRadius: 15, bottomTrailingRadius: 12))
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Идёт запись микрофона")
+        .accessibilityLabel("Идёт запись микрофона и звука Mac")
     }
 
     private var timeLabel: String {

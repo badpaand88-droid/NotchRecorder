@@ -31,7 +31,7 @@ final class NotchRecorderApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         image?.isTemplate = true
         item.button?.image = image
         item.button?.setAccessibilityLabel("NotchRecorder")
-        item.button?.toolTip = "NotchRecorder"
+        item.button?.toolTip = "NotchRecorder — микрофон и звук Mac"
         let menu = NSMenu()
         menu.delegate = self
         item.menu = menu
@@ -71,6 +71,14 @@ final class NotchRecorderApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
+        let sources = menu.addItem(withTitle: "Микрофон + звук Mac", action: nil, keyEquivalent: "")
+        sources.isEnabled = false
+        if recording.isRecording && !recording.heardSystem {
+            let item = menu.addItem(withTitle: "Пока нет сигнала от Mac", action: nil, keyEquivalent: "")
+            item.toolTip = "Если на Mac играет звук, проверьте разрешение на запись системного звука."
+            item.isEnabled = false
+        }
+        menu.addItem(.separator())
         if !keyMonitor.isRunning {
             addItem("Настроить клавишу 🎤 / F5…", action: #selector(configureKey), to: menu)
             menu.addItem(.separator())
@@ -132,7 +140,7 @@ final class NotchRecorderApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func configureKey() {
         let alert = NSAlert()
         alert.messageText = "Двойное нажатие 🎤"
-        alert.informativeText = "Включите NotchRecorder в разделе «Мониторинг ввода». Затем дважды нажмите 🎤 / F5, чтобы начать запись, и повторите, чтобы сохранить её. Доступ к микрофону macOS запросит при первой записи."
+        alert.informativeText = "Включите NotchRecorder в разделе «Мониторинг ввода». Затем дважды нажмите 🎤 / F5, чтобы начать запись, и повторите, чтобы сохранить её. Каждая запись включает микрофон и звук Mac, в том числе уведомления. При первой записи разрешите доступ к обоим источникам."
         alert.addButton(withTitle: "Открыть настройки")
         alert.addButton(withTitle: "Позже")
         NSApp.activate(ignoringOtherApps: true)

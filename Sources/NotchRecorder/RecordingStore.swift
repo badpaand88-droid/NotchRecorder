@@ -3,7 +3,7 @@ import AVFoundation
 import Observation
 
 @MainActor @Observable
-final class RecordingStore: NSObject, AVAudioRecorderDelegate {
+final class RecordingStore {
     private(set) var isRecording = false
     private(set) var isRequesting = false
     let transcriptions = RecordingTranscriptions()
@@ -16,7 +16,11 @@ final class RecordingStore: NSObject, AVAudioRecorderDelegate {
         levels = (0..<48).map { CGFloat(0.3 + 0.6 * abs(sin(Double($0) * 0.37))) }
     }
     #endif
-    @ObservationIgnored private var recorder: AVAudioRecorder?
+    @ObservationIgnored private var recorder: CombinedRecorder?
+    @ObservationIgnored private var lastProgress = Date()
+    @ObservationIgnored private var request: Task<Void, Never>?
+
+    var heardSystem: Bool { recorder?.writer?.meter.heardSystem ?? false }
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var sleepObserver: NSObjectProtocol?
 
@@ -27,8 +31,7 @@ final class RecordingStore: NSObject, AVAudioRecorderDelegate {
         return isRecording
     }
 
-    override init() {
-        super.init()
+    init() {
         sleepObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.willSleepNotification, object: nil, queue: .main
         ) { [weak self] _ in MainActor.assumeIsolated { self?.stop() } }
@@ -38,8 +41,10 @@ final class RecordingStore: NSObject, AVAudioRecorderDelegate {
         guard !isRequesting else { return }
         if isRecording { stop(); return }
         isRequesting = true
-        Task { @MainActor in
+        request = Task { @MainActor in
             let allowed = await AVCaptureDevice.requestAccess(for: .audio)
+            guard !Task.isCancelled else { return }
+            request = nil
             isRequesting = false
             guard allowed else {
                 reportError("Разреши NotchRecorder доступ к микрофону в Системных настройках → Конфиденциальность и безопасность → Микрофон.")
@@ -54,19 +59,9 @@ final class RecordingStore: NSObject, AVAudioRecorderDelegate {
             let formatter = DateFormatter()
             formatter.dateFormat = "yyyy-MM-dd HH-mm-ss"
             let file = folder.appendingPathComponent("Запись \(formatter.string(from: Date())) \(UUID().uuidString).m4a")
-            let recorder = try AVAudioRecorder(url: file, settings: [
-                AVFormatIDKey: kAudioFormatMPEG4AAC,
-                AVSampleRateKey: 44_100,
-                AVNumberOfChannelsKey: 1,
-                AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue,
-                AVEncoderBitRateKey: 128_000
-            ])
-            recorder.delegate = self
-            recorder.isMeteringEnabled = true
-            guard recorder.record() else {
-                reportError("Не удалось начать запись. Проверь подключение микрофона.")
-                return
-            }
+            let recorder = CombinedRecorder()
+            try recorder.start(url: file)
+            lastProgress = Date()
             self.recorder = recorder
             elapsed = 0
             levels = Array(repeating: 0, count: 48)
@@ -80,50 +75,44 @@ final class RecordingStore: NSObject, AVAudioRecorderDelegate {
     }
 
     private func updateMeter() {
-        guard let recorder, isRecording else { return }
-        recorder.updateMeters()
-        elapsed = recorder.currentTime
-        // A real dB measurement, compressed into a useful visual range.
-        let amplitude = CGFloat(pow(10, max(-60, recorder.averagePower(forChannel: 0)) / 35))
+        guard let writer = recorder?.writer, isRecording else { return }
+        let meter = writer.meter
+        if meter.error != noErr { stop(); return }
+        let duration = Double(meter.frames) / writer.sampleRate
+        if duration > elapsed {
+            lastProgress = Date()
+        } else if Date().timeIntervalSince(lastProgress) > 3 {
+            stop()
+            reportError("Аудиоданные перестали поступать. Проверьте микрофон и доступ к записи системного звука.")
+            return
+        }
+        elapsed = duration
         levels.removeFirst()
-        levels.append(min(1, max(0, amplitude)))
+        levels.append(min(1, CGFloat(pow(Double(meter.power), 10.0 / 35))))
     }
 
     func stop() {
+        request?.cancel()
+        request = nil
+        isRequesting = false
         guard let recorder else { return }
         timer?.invalidate()
         timer = nil
         isRecording = false
-        recorder.stop()
         self.recorder = nil
+        guard let meter = recorder.stop(), let writer = recorder.writer else { return }
+        if meter.frames > 0 { transcriptions.enqueue(writer.url) }
+        if meter.error == kAudioHardwareBadStreamError {
+            reportError("Запись прервалась. Проверьте подключение микрофона и доступ NotchRecorder к записи системного звука.")
+        } else if meter.error != noErr {
+            reportError("Ошибка сохранения записи (\(meter.error)). Проверьте свободное место на диске.")
+        }
     }
 
     func shutdown() {
         stop()
         if let sleepObserver { NSWorkspace.shared.notificationCenter.removeObserver(sleepObserver) }
         sleepObserver = nil
-    }
-
-    nonisolated func audioRecorderDidFinishRecording(_ recorder: AVAudioRecorder, successfully flag: Bool) {
-        let url = recorder.url
-        Task { @MainActor in
-            if self.recorder?.url == url { stop() }
-            if flag {
-                transcriptions.enqueue(url)
-            } else {
-                reportError("Запись прервалась. Проверьте свободное место на диске.")
-            }
-        }
-    }
-
-    nonisolated func audioRecorderEncodeErrorDidOccur(_ recorder: AVAudioRecorder, error: Error?) {
-        let url = recorder.url
-        let message = error?.localizedDescription ?? "Неизвестная ошибка аудио"
-        Task { @MainActor in
-            guard self.recorder?.url == url else { return }
-            stop()
-            reportError("Ошибка записи: \(message)")
-        }
     }
 
     private func reportError(_ message: String) {

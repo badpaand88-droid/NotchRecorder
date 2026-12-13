@@ -29,7 +29,8 @@ if [[ "$mode" == "--package" ]]; then
     architectures=(arm64 x86_64)
     architecture_binaries=()
     for arch in "${architectures[@]}"; do
-        arch_args=(-c release --triple "$arch-apple-macosx14.0")
+        # SwiftPM can reuse the same Products/Release path for both triples.
+        arch_args=(-c release --scratch-path "$root/.build/package-$arch" --triple "$arch-apple-macosx14.2")
         swift build "${arch_args[@]}"
         architecture_binaries+=("$(swift build "${arch_args[@]}" --show-bin-path)/$app_name")
     done
@@ -54,8 +55,12 @@ fi
 /usr/bin/codesign --verify --deep --strict "$app"
 
 if [[ "$mode" == "--package" ]]; then
-    /usr/bin/lipo "$app/Contents/MacOS/$app_name" -verify_arch arm64 x86_64
-    /usr/bin/lipo "$app/Contents/Helpers/whisper-cli" -verify_arch arm64 x86_64
+    for executable in "$app/Contents/MacOS/$app_name" "$app/Contents/Helpers/whisper-cli"; do
+        slices="$(/usr/bin/lipo -archs "$executable")"
+        for arch in "${architectures[@]}"; do
+            [[ " $slices " == *" $arch "* ]] || { echo "Missing $arch in $executable" >&2; exit 1; }
+        done
+    done
     chmod 755 "$stage"
     ln -s /Applications "$stage/Applications"
     image="$dist/$app_name.dmg"
